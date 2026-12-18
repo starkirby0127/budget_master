@@ -157,3 +157,13 @@ dialog h3 { font-size: .95rem; margin: 1rem 0 .4rem; }
 #toast.show { opacity: .95; }
 .empty { color: var(--muted); text-align: center; padding: 1.5rem 0; }
 code { background: var(--bg); padding: 0 .3rem; border-radius: 4px; }
+
+/* 이체/충전 그룹 (중복 가능성 높은 내역) */
+tbody.transfer-group tr.group-head td { background: #fef3c7; color: #78350f; border-top: 2px dashed #f59e0b; padding: .6rem .5rem; }
+tbody.transfer-group tr.group-head .hint { color: #92400e; }
+tbody.transfer-group tr.transfer td { background: #fffbeb; }
+@media (prefers-color-scheme: dark) {
+  tbody.transfer-group tr.group-head td { background: #422006; color: #fde68a; }
+  tbody.transfer-group tr.group-head .hint { color: #fcd34d; }
+  tbody.transfer-group tr.transfer td { background: #1c1917; }
+}

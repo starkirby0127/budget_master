@@ -65,6 +65,8 @@ ${new Date().getMonth() + 1}/03 19:02
 
 [Web발신] 현대카드 승인취소 홍*동 39,900원 ${new Date().getMonth() + 1}/04 쿠팡
 
+${new Date().getMonth() + 1}/05 카카오페이 충전 50,000원
+${new Date().getMonth() + 1}/05 오픈뱅킹 이체 100,000원
 ${new Date().getMonth() + 1}/05 카카오T 12,300원
 ${new Date().getMonth() + 1}/05 점심 김밥천국 8000원
 ${new Date().getMonth() + 1}/06 CGV 용산 15,000원
@@ -84,20 +86,25 @@ ${new Date().getMonth() + 1}/08 넷플릭스 17,000원
     const text = $('#pasteInput').value;
     if (!text.trim()) return toast('붙여넣은 내용이 없어요');
     const { items, failed } = parseText(text, { learned: D().learned });
-    state.parsed = items.map(it => ({ ...it, id: Store.uid(), dup: isDuplicate(it), checked: !isDuplicate(it), memo: '' }));
+    // 이체/충전(카카오페이·토스 입출금, 오픈뱅킹)은 중복 가능성이 높아 기본 체크 해제
+    state.parsed = items.map(it => ({ ...it, id: Store.uid(), dup: isDuplicate(it), checked: !isDuplicate(it) && !it.transfer, memo: '' }));
     state.failed = failed;
     renderPreview();
-    toast(`${items.length}건 인식${failed.length ? `, ${failed.length}건 실패` : ''}`);
+    const nT = items.filter(i => i.transfer).length;
+    toast(`${items.length}건 인식${nT ? ` (이체/충전 ${nT}건은 아래로 분리)` : ''}${failed.length ? `, ${failed.length}건 실패` : ''}`);
   };
 
   function renderPreview() {
     const card = $('#previewCard');
     card.hidden = !state.parsed.length && !(state.failed || []).length;
-    $('#previewCount').textContent = state.parsed.length ? `${state.parsed.length}건` : '';
-    $('#previewTable').innerHTML = `
-      <thead><tr><th><input type="checkbox" id="chkAll" checked></th><th>날짜</th><th>구분</th><th>내용</th><th class="num">금액</th><th>카테고리</th><th></th></tr></thead>
-      <tbody>${state.parsed.map((p, i) => `
-        <tr data-i="${i}" class="${p.dup ? 'dup' : ''}">
+    // 이체/충전 내역은 항상 맨 아래로 (안정 정렬이라 나머지 순서는 유지)
+    state.parsed.forEach(p => { p.transfer = p.category === 'transfer'; });
+    state.parsed.sort((a, b) => a.transfer - b.transfer);
+    const normal = state.parsed.filter(p => !p.transfer);
+    const transfers = state.parsed.filter(p => p.transfer);
+    $('#previewCount').textContent = state.parsed.length ? `${normal.length}건${transfers.length ? ` + 이체/충전 ${transfers.length}건` : ''}` : '';
+    const row = (p, i) => `
+        <tr data-i="${i}" class="${p.dup ? 'dup' : ''} ${p.transfer ? 'transfer' : ''}">
           <td><input type="checkbox" data-f="checked" ${p.checked ? 'checked' : ''}></td>
           <td><input type="date" data-f="date" value="${p.date}">${p.dateGuessed ? '<span class="badge warn">날짜없음→오늘</span>' : ''}</td>
           <td><select data-f="type"><option value="expense" ${p.type === 'expense' ? 'selected' : ''}>지출</option><option value="income" ${p.type === 'income' ? 'selected' : ''}>수입</option></select></td>
@@ -105,21 +112,36 @@ ${new Date().getMonth() + 1}/08 넷플릭스 17,000원
           <td class="num"><input type="number" data-f="amount" value="${p.amount}"></td>
           <td><select data-f="category">${catOptions(p.category)}</select></td>
           <td><button class="icon" data-del="${i}" title="빼기">✕</button></td>
-        </tr>`).join('')}</tbody>`;
+        </tr>`;
+    $('#previewTable').innerHTML = `
+      <thead><tr><th><input type="checkbox" id="chkAll" ${normal.length && normal.every(p => p.checked) ? 'checked' : ''}></th><th>날짜</th><th>구분</th><th>내용</th><th class="num">금액</th><th>카테고리</th><th></th></tr></thead>
+      <tbody>${normal.map(p => row(p, state.parsed.indexOf(p))).join('')}</tbody>
+      ${transfers.length ? `<tbody class="transfer-group">
+        <tr class="group-head"><td><input type="checkbox" id="chkTransfer" ${transfers.every(p => p.checked) ? 'checked' : ''}></td>
+          <td colspan="6">🔄 <b>이체/충전 ${transfers.length}건</b> · ${won(sum(transfers.map(p => p.amount)))}
+          <div class="hint" style="margin:0">카카오페이·토스 입출금, 오픈뱅킹 이체는 카드/은행 내역과 <b>중복 기록될 가능성이 높아</b> 기본으로 체크 해제했어요. 실제 소비라면 카테고리를 바꾸면 위로 올라갑니다. 저장해도 지출·수입 통계에는 포함되지 않아요.</div></td></tr>
+        ${transfers.map(p => row(p, state.parsed.indexOf(p))).join('')}</tbody>` : ''}`;
     const failed = state.failed || [];
     $('#parseFailed').innerHTML = failed.length
       ? `<p class="hint" style="margin-top:.8rem">⚠️ 인식하지 못한 내용 ${failed.length}건 (금액을 찾지 못함): <br>${failed.map(f => `<code>${esc(f.slice(0, 60))}</code>`).join('<br>')}</p>` : '';
   }
 
   $('#previewTable').addEventListener('change', e => {
-    if (e.target.id === 'chkAll') { state.parsed.forEach(p => p.checked = e.target.checked); return renderPreview(); }
+    if (e.target.id === 'chkAll') { state.parsed.forEach(p => { if (!p.transfer) p.checked = e.target.checked; }); return renderPreview(); }
+    if (e.target.id === 'chkTransfer') { state.parsed.forEach(p => { if (p.transfer) p.checked = e.target.checked; }); return renderPreview(); }
     const tr = e.target.closest('tr[data-i]'); if (!tr) return;
     const p = state.parsed[+tr.dataset.i]; const f = e.target.dataset.f;
     if (f === 'checked') p.checked = e.target.checked;
     else if (f === 'amount') p.amount = Number(e.target.value) || 0;
-    else if (f === 'type') { p.type = e.target.value; if (p.type === 'income') p.category = 'income'; else if (p.category === 'income') p.category = guessCategory(p.merchant, D().learned); renderPreview(); }
+    else if (f === 'type') { p.type = e.target.value; if (p.category === 'transfer') {} else if (p.type === 'income') p.category = 'income'; else if (p.category === 'income') p.category = guessCategory(p.merchant, D().learned); renderPreview(); }
     else if (f === 'category') {
+      const wasTransfer = p.category === 'transfer';
       p.category = e.target.value;
+      if (p.category === 'income') p.type = 'income';
+      else if (p.type === 'income' && p.category !== 'transfer') p.type = 'expense';
+      // 이체/충전 그룹에서 실제 소비로 옮기면 자동 체크
+      if (wasTransfer && p.category !== 'transfer' && !p.dup) p.checked = true;
+      if (!wasTransfer && p.category === 'transfer') p.checked = false;
       // 같은 가맹점은 같이 변경
       state.parsed.forEach(q => { if (normalize(q.merchant) === normalize(p.merchant) && q.type === p.type) q.category = p.category; });
       p.learnIt = true;
@@ -168,8 +190,11 @@ ${new Date().getMonth() + 1}/08 넷플릭스 17,000원
 
   // ---------- 내역 ----------
   const txOfMonth = ym => D().transactions.filter(t => t.date.startsWith(ym));
-  const expenseOf = list => sum(list.filter(t => t.type === 'expense').map(t => t.amount));
-  const incomeOf = list => sum(list.filter(t => t.type === 'income').map(t => t.amount));
+  // 이체/충전은 중복 가능성이 높아 지출·수입 통계에서 제외
+  const counted = t => t.category !== 'transfer';
+  const expenseOf = list => sum(list.filter(t => t.type === 'expense' && counted(t)).map(t => t.amount));
+  const incomeOf = list => sum(list.filter(t => t.type === 'income' && counted(t)).map(t => t.amount));
+  const transferOf = list => list.filter(t => !counted(t));
 
   function renderList() {
     $('#listMonthLabel').textContent = monthLabel(state.month);
@@ -178,7 +203,7 @@ ${new Date().getMonth() + 1}/08 넷플릭스 17,000원
     const all = txOfMonth(state.month);
     const list = all.filter(t => (!cat || t.category === cat) && (!q || normalize(t.merchant + ' ' + (t.memo || '')).includes(q)))
       .sort((a, b) => b.date.localeCompare(a.date));
-    $('#listSummary').innerHTML = `<span>건수 <b>${list.length}</b></span><span>지출 <b class="neg">${won(expenseOf(list))}</b></span><span>수입 <b class="pos">${won(incomeOf(list))}</b></span>`;
+    $('#listSummary').innerHTML = `<span>건수 <b>${list.length}</b></span><span>지출 <b class="neg">${won(expenseOf(list))}</b></span><span>수입 <b class="pos">${won(incomeOf(list))}</b></span>${transferOf(list).length ? `<span title="통계에서 제외">🔄 이체/충전 <b>${transferOf(list).length}건 · ${won(sum(transferOf(list).map(t => t.amount)))}</b> (통계 제외)</span>` : ''}`;
     if (!list.length) { $('#listBody').innerHTML = '<div class="empty">이 달의 내역이 없어요. [입력] 탭에서 붙여넣어 보세요.</div>'; return; }
     const byDate = {};
     list.forEach(t => (byDate[t.date] ||= []).push(t));
@@ -209,7 +234,8 @@ ${new Date().getMonth() + 1}/08 넷플릭스 17,000원
     const id = e.target.closest('.tx').dataset.id;
     const t = D().transactions.find(x => x.id === id);
     t.category = e.target.value;
-    t.type = t.category === 'income' ? 'income' : 'expense';
+    if (t.category === 'income') t.type = 'income';
+    else if (t.category !== 'transfer') t.type = 'expense';
     learn(t.merchant, t.category);
     // 같은 가맹점의 '기타' 내역도 함께 변경
     let n = 0;
@@ -253,8 +279,8 @@ ${new Date().getMonth() + 1}/08 넷플릭스 17,000원
 
     // 카테고리별
     const byCat = {};
-    list.filter(t => t.type === 'expense').forEach(t => byCat[t.category] = (byCat[t.category] || 0) + t.amount);
-    const cats = CATEGORIES.filter(c => c.id !== 'income' && (byCat[c.id] || D().budgets[c.id]))
+    list.filter(t => t.type === 'expense' && counted(t)).forEach(t => byCat[t.category] = (byCat[t.category] || 0) + t.amount);
+    const cats = CATEGORIES.filter(c => c.id !== 'income' && !c.excluded && (byCat[c.id] || D().budgets[c.id]))
       .sort((a, b) => (byCat[b.id] || 0) - (byCat[a.id] || 0));
     const maxCat = Math.max(1, ...cats.map(c => Math.max(byCat[c.id] || 0, D().budgets[c.id] || 0)));
     $('#reportCategories').innerHTML = cats.length ? cats.map(c => {
@@ -281,7 +307,7 @@ ${new Date().getMonth() + 1}/08 넷플릭스 17,000원
     // 일별
     const days = daysInMonth(ym);
     const daily = Array(days).fill(0);
-    list.filter(t => t.type === 'expense').forEach(t => daily[+t.date.slice(8) - 1] += t.amount);
+    list.filter(t => t.type === 'expense' && counted(t)).forEach(t => daily[+t.date.slice(8) - 1] += t.amount);
     const maxD = Math.max(1, ...daily);
     const [yy, mm] = ym.split('-').map(Number);
     $('#reportDaily').innerHTML = daily.map((v, i) => {
@@ -291,7 +317,7 @@ ${new Date().getMonth() + 1}/08 넷플릭스 17,000원
 
     // TOP 5
     const byM = {};
-    list.filter(t => t.type === 'expense').forEach(t => { const k = t.merchant; byM[k] = byM[k] || { n: 0, v: 0, c: t.category }; byM[k].n++; byM[k].v += t.amount; });
+    list.filter(t => t.type === 'expense' && counted(t)).forEach(t => { const k = t.merchant; byM[k] = byM[k] || { n: 0, v: 0, c: t.category }; byM[k].n++; byM[k].v += t.amount; });
     const top = Object.entries(byM).sort((a, b) => b[1].v - a[1].v).slice(0, 5);
     $('#reportTop').innerHTML = top.length ? top.map(([k, o], i) => `<div class="list-item"><b>${i + 1}</b><span>${getCategory(o.c).icon}</span><div class="grow">${esc(k)} <span class="muted">${o.n}회</span></div><b>${won(o.v)}</b></div>`).join('') : '<div class="empty">데이터 없음</div>';
 
@@ -468,7 +494,7 @@ ${new Date().getMonth() + 1}/08 넷플릭스 17,000원
   function renderSettings() {
     const bf = $('#budgetForm');
     bf.expectedIncome.value = D().settings.expectedIncome || '';
-    $('#budgetInputs').innerHTML = CATEGORIES.filter(c => c.id !== 'income').map(c =>
+    $('#budgetInputs').innerHTML = CATEGORIES.filter(c => c.id !== 'income' && !c.excluded).map(c =>
       `<label>${c.icon} ${c.name}<input type="number" min="0" name="b_${c.id}" value="${D().budgets[c.id] || ''}" placeholder="예산 없음"></label>`).join('');
     const L = Object.entries(D().learned);
     $('#learnedList').innerHTML = L.length ? L.map(([k, v]) => `<div class="list-item" data-k="${esc(k)}"><div class="grow">${esc(k)}</div><span>${getCategory(v).icon} ${getCategory(v).name}</span><button class="icon" data-del-learn>✕</button></div>`).join('')

@@ -107,9 +107,12 @@
     if (isCancel && type === 'expense') amount = -amount;
 
     const merchant = extractMerchant(text) || '(미상)';
-    const category = type === 'income' ? 'income' : cats.guessCategory(merchant, opts.learned);
+    const transfer = cats.isTransfer(raw, merchant);
+    const category = transfer ? 'transfer'
+      : type === 'income' ? 'income'
+      : cats.guessCategory(merchant, opts.learned);
 
-    return { date: dt.date, dateGuessed: dt.guessed, amount, type, merchant, category, raw: raw.trim() };
+    return { date: dt.date, dateGuessed: dt.guessed, amount, type, merchant, category, transfer, raw: raw.trim() };
   }
 
   /** 붙여넣은 텍스트를 거래 단위로 자르기 */

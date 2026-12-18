@@ -74,6 +74,18 @@ test('1월에 붙여넣은 12월 내역은 작년으로', () => {
   assert.equal(items[0].date, '2026-12-28');
 });
 
+test('카카오페이·토스 입출금, 오픈뱅킹은 이체/충전으로 분리', () => {
+  const items = parse(`12/11 카카오페이 충전 50,000원
+[Web발신] 토스 12/12 출금 30,000원 홍길동
+12/13 오픈뱅킹 이체 100,000원
+[Web발신] 카카오뱅크 12/14 입금 20,000원 카카오페이
+12/15 이삭토스트 4,500원
+[Web발신] 토스뱅크 체크카드 승인 12/15 스타벅스 5,000원
+[Web발신] 토스뱅크 12/10 입금 3,000,000원 급여`);
+  assert.deepEqual(items.map(i => i.category), ['transfer', 'transfer', 'transfer', 'transfer', 'food', 'cafe', 'income']);
+  assert.deepEqual(items.map(i => i.transfer), [true, true, true, true, false, false, false]);
+});
+
 test('학습된 규칙이 키워드보다 우선', () => {
   assert.equal(guessCategory('우리동네헬스장', { '우리동네헬스장': 'culture' }), 'culture');
   assert.equal(guessCategory('스타벅스'), 'cafe');
