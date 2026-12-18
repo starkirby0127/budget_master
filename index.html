@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Budget Master · 가계부</title>
+  <meta name="theme-color" content="#2563eb" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💸</text></svg>" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <h1>💸 Budget Master</h1>
+    <nav class="tabs" id="tabs">
+      <button data-tab="input" class="active">입력</button>
+      <button data-tab="list">내역</button>
+      <button data-tab="report">리포트</button>
+      <button data-tab="plan">계획</button>
+      <button data-tab="settings">설정</button>
+    </nav>
+  </header>
+
+  <main>
+    <!-- 입력 -->
+    <section id="tab-input" class="tab active">
+      <div class="card">
+        <h2>소비 내역 붙여넣기</h2>
+        <p class="hint">카드 승인 문자, 은행 알림, 카드사 엑셀/CSV 복사, 또는 <code>12/15 스타벅스 5,500원</code> 같은 메모를 그대로 붙여넣으세요. 여러 건을 한 번에 넣어도 됩니다.</p>
+        <textarea id="pasteInput" rows="9" placeholder="[Web발신]&#10;신한카드(1234)승인 홍*동 12,500원(일시불)12/15 13:20 스타벅스강남점 누적1,234,567원&#10;&#10;12/16 점심 김밥천국 8000원&#10;2026.12.16,카카오T,12300"></textarea>
+        <div class="row">
+          <button class="primary" id="btnParse">분석하기</button>
+          <button id="btnSample">예시 넣기</button>
+          <button id="btnClearPaste" class="ghost">지우기</button>
+        </div>
+      </div>
+
+      <div class="card" id="previewCard" hidden>
+        <div class="row space">
+          <h2>미리보기 <small id="previewCount"></small></h2>
+          <button class="primary" id="btnSaveParsed">선택 항목 저장</button>
+        </div>
+        <p class="hint">카테고리를 바꾸면 같은 가맹점은 다음부터 자동으로 그 카테고리로 분류됩니다. 이미 저장된 것과 같은 내역(중복 의심)은 체크가 해제되어 있어요.</p>
+        <div class="table-wrap"><table id="previewTable"></table></div>
+        <div id="parseFailed"></div>
+      </div>
+
+      <div class="card">
+        <h2>직접 입력</h2>
+        <form id="manualForm" class="grid-form">
+          <label>날짜<input type="date" name="date" required /></label>
+          <label>구분
+            <select name="type"><option value="expense">지출</option><option value="income">수입</option></select>
+          </label>
+          <label>내용<input name="merchant" placeholder="예: 스타벅스" required /></label>
+          <label>금액<input type="number" name="amount" min="0" step="1" required /></label>
+          <label>카테고리<select name="category" class="cat-select"></select></label>
+          <label>메모<input name="memo" placeholder="선택" /></label>
+          <button class="primary" type="submit">추가</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- 내역 -->
+    <section id="tab-list" class="tab">
+      <div class="card">
+        <div class="row space wrap">
+          <div class="month-nav">
+            <button data-month-step="-1">◀</button>
+            <strong id="listMonthLabel"></strong>
+            <button data-month-step="1">▶</button>
+          </div>
+          <div class="row wrap">
+            <select id="listCategory"><option value="">전체 카테고리</option></select>
+            <input id="listSearch" placeholder="검색 (가맹점/메모)" />
+          </div>
+        </div>
+        <div class="summary-line" id="listSummary"></div>
+        <div id="listBody"></div>
+      </div>
+    </section>
+
+    <!-- 리포트 -->
+    <section id="tab-report" class="tab">
+      <div class="card">
+        <div class="month-nav">
+          <button data-month-step="-1">◀</button>
+          <strong id="reportMonthLabel"></strong>
+          <button data-month-step="1">▶</button>
+        </div>
+        <div class="stats" id="reportStats"></div>
+      </div>
+      <div class="two-col">
+        <div class="card">
+          <h2>카테고리별 지출 · 예산</h2>
+          <div id="reportCategories"></div>
+        </div>
+        <div class="card">
+          <h2>비율</h2>
+          <div id="reportDonut"></div>
+        </div>
+      </div>
+      <div class="card">
+        <h2>일별 지출</h2>
+        <div id="reportDaily" class="daily-chart"></div>
+      </div>
+      <div class="two-col">
+        <div class="card">
+          <h2>많이 쓴 곳 TOP 5</h2>
+          <div id="reportTop"></div>
+        </div>
+        <div class="card">
+          <h2>최근 6개월 추이</h2>
+          <div id="reportTrend" class="trend-chart"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 계획 -->
+    <section id="tab-plan" class="tab">
+      <div class="card">
+        <div class="row space wrap">
+          <h2>📅 <span id="planMonthLabel"></span> 예상 지출</h2>
+          <div class="month-nav small">
+            <button data-plan-step="-1">◀</button>
+            <button data-plan-step="1">▶</button>
+          </div>
+        </div>
+        <div class="stats" id="planStats"></div>
+        <div id="planBreakdown"></div>
+      </div>
+
+      <div class="two-col">
+        <div class="card">
+          <h2>🔁 매달 고정 지출</h2>
+          <p class="hint">월세, 통신비, 구독, 보험처럼 매달 나가는 돈</p>
+          <div id="recurringList"></div>
+          <form id="recurringForm" class="inline-form">
+            <input name="name" placeholder="이름 (예: 월세)" required />
+            <input name="amount" type="number" min="0" placeholder="금액" required />
+            <input name="day" type="number" min="1" max="31" placeholder="결제일" />
+            <select name="category" class="cat-select"></select>
+            <button class="primary">추가</button>
+          </form>
+        </div>
+        <div class="card">
+          <h2>📌 이번 달만 예정된 지출</h2>
+          <p class="hint">경조사, 병원, 자동차 보험 갱신, 명절 등 <b id="plannedMonthLabel"></b>에만 나갈 돈</p>
+          <div id="plannedList"></div>
+          <form id="plannedForm" class="inline-form">
+            <input name="name" placeholder="이름 (예: 친구 결혼식)" required />
+            <input name="amount" type="number" min="0" placeholder="금액" required />
+            <select name="category" class="cat-select"></select>
+            <button class="primary">추가</button>
+          </form>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row space">
+          <h2>✈️ 큰 지출 대비 (여행 · 목돈)</h2>
+          <button class="primary" id="btnNewGoal">+ 새 목표</button>
+        </div>
+        <p class="hint">여행이나 큰 구매를 항목별로 예산을 짜고, 날짜까지 매달 얼마씩 모아야 하는지 계산합니다. 기간을 넣으면 실제 쓴 돈과 비교해 줘요.</p>
+        <div id="goalList" class="goal-grid"></div>
+      </div>
+    </section>
+
+    <!-- 설정 -->
+    <section id="tab-settings" class="tab">
+      <div class="two-col">
+        <div class="card">
+          <h2>월 예산 · 수입</h2>
+          <form id="budgetForm">
+            <label class="inline">예상 월 수입 <input type="number" min="0" name="expectedIncome" /></label>
+            <div id="budgetInputs" class="budget-inputs"></div>
+            <button class="primary">저장</button>
+          </form>
+        </div>
+        <div class="card">
+          <h2>데이터</h2>
+          <p class="hint">데이터는 이 브라우저(localStorage)에만 저장됩니다. 다른 기기로 옮기거나 백업하려면 내보내기를 사용하세요.</p>
+          <div class="row wrap">
+            <button id="btnExportJson">JSON 백업</button>
+            <button id="btnExportCsv">CSV 내보내기</button>
+            <label class="button">JSON 불러오기<input type="file" id="importFile" accept=".json,application/json" hidden /></label>
+            <button id="btnReset" class="danger">전체 초기화</button>
+          </div>
+          <h2 style="margin-top:1.5rem">학습된 분류 규칙</h2>
+          <div id="learnedList"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="goalDialog">
+    <form method="dialog" id="goalForm">
+      <h2 id="goalDialogTitle">새 목표</h2>
+      <label>이름<input name="name" placeholder="예: 오사카 여행" required /></label>
+      <div class="row">
+        <label>시작일(지출 예정일)<input type="date" name="startDate" required /></label>
+        <label>종료일 (선택)<input type="date" name="endDate" /></label>
+      </div>
+      <label>지금까지 모은 돈<input type="number" name="saved" min="0" value="0" /></label>
+      <h3>예산 항목</h3>
+      <div id="goalItems"></div>
+      <button type="button" id="btnAddGoalItem" class="ghost">+ 항목 추가</button>
+      <div class="row end">
+        <button value="cancel" formnovalidate class="ghost">취소</button>
+        <button value="save" class="primary">저장</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast"></div>
+
+  <script src="js/categories.js"></script>
+  <script src="js/parser.js"></script>
+  <script src="js/store.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+{
+  "name": "budget_master",
+  "version": "1.0.0",
+  "description": "소비 내역을 붙여넣으면 날짜·카테고리별로 정리해 주는 가계부 웹앱",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "start": "npx --yes http-server -p 8080 -c-1 ."
+  },
+  "license": "MIT"
+}
