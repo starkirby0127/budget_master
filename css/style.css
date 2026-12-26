@@ -167,3 +167,15 @@ tbody.transfer-group tr.transfer td { background: #fffbeb; }
   tbody.transfer-group tr.group-head .hint { color: #fcd34d; }
   tbody.transfer-group tr.transfer td { background: #1c1917; }
 }
+
+/* 스크린샷 업로드 */
+.shot-drop { margin-top: .8rem; padding: .8rem; border: 2px dashed var(--line); border-radius: 12px; display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
+.shot-drop.over { border-color: var(--primary); background: var(--primary-weak); }
+.shot-drop .hint { margin: 0; flex: 1 1 260px; }
+.button.primary-outline { border-color: var(--primary); color: var(--primary); font-weight: 600; }
+.ocr-status { flex-basis: 100%; }
+.ocr-status .bar span { background: var(--primary); transition: width .2s; }
+.ocr-status small { color: var(--muted); }
+label.check { margin-top: .6rem; font-size: .85rem; }
+.thumbs { display: flex; gap: .4rem; flex-wrap: wrap; flex-basis: 100%; }
+.thumbs img { height: 70px; border-radius: 6px; border: 1px solid var(--line); }

@@ -1,6 +1,6 @@
 /* Budget Master — 화면 로직 */
 (function () {
-  const { Store, CATEGORIES, getCategory, guessCategory, normalize, parseText } = window.BM;
+  const { Store, CATEGORIES, getCategory, guessCategory, normalize, parseText, parseLines } = window.BM;
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
@@ -76,7 +76,7 @@ ${new Date().getMonth() + 1}/08 넷플릭스 17,000원
 [Web발신] 카카오뱅크 ${new Date().getMonth() + 1}/10 입금 3,200,000원 급여 잔액5,000,000원`;
 
   $('#btnSample').onclick = () => { $('#pasteInput').value = SAMPLE; };
-  $('#btnClearPaste').onclick = () => { $('#pasteInput').value = ''; state.parsed = []; renderPreview(); };
+  $('#btnClearPaste').onclick = () => { $('#pasteInput').value = ''; $('#lineMode').checked = false; state.parsed = []; renderPreview(); };
 
   function isDuplicate(it) {
     return D().transactions.some(t => t.date === it.date && t.amount === it.amount && normalize(t.merchant) === normalize(it.merchant));
@@ -85,7 +85,8 @@ ${new Date().getMonth() + 1}/08 넷플릭스 17,000원
   $('#btnParse').onclick = () => {
     const text = $('#pasteInput').value;
     if (!text.trim()) return toast('붙여넣은 내용이 없어요');
-    const { items, failed } = parseText(text, { learned: D().learned });
+    const parse = $('#lineMode').checked ? parseLines : parseText;
+    const { items, failed } = parse(text, { learned: D().learned });
     // 이체/충전(카카오페이·토스 입출금, 오픈뱅킹)은 중복 가능성이 높아 기본 체크 해제
     state.parsed = items.map(it => ({ ...it, id: Store.uid(), dup: isDuplicate(it), checked: !isDuplicate(it) && !it.transfer, memo: '' }));
     state.failed = failed;
@@ -168,6 +169,117 @@ ${new Date().getMonth() + 1}/08 넷플릭스 17,000원
     renderPreview();
     toast(`${sel.length}건 저장 완료`);
   };
+
+  // ---------- 입력: 스크린샷 OCR ----------
+  // Tesseract.js(브라우저 내 OCR)를 처음 쓸 때만 CDN에서 불러옴. 이미지는 외부로 전송되지 않음
+  const TESSERACT_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+  let ocrWorker = null;
+  function loadScript(src) {
+    return new Promise((res, rej) => {
+      const s = document.createElement('script'); s.src = src; s.onload = res;
+      s.onerror = () => rej(new Error('OCR 라이브러리를 불러오지 못했어요. 인터넷 연결을 확인하세요.'));
+      document.head.appendChild(s);
+    });
+  }
+  function ocrProgress(pct, text) {
+    $('#ocrStatus').hidden = false;
+    $('#ocrBar').style.width = Math.round(pct * 100) + '%';
+    $('#ocrText').textContent = text;
+  }
+  async function getOcrWorker(onLog) {
+    if (!window.Tesseract) await loadScript(window.BM_TESSERACT_URL || TESSERACT_URL);
+    if (!ocrWorker) {
+      ocrWorker = await Tesseract.createWorker(['kor', 'eng'], 1, {
+        logger: m => onLog && onLog(m),
+        ...(window.BM_TESSERACT_OPTIONS || {}),
+      });
+      await ocrWorker.setParameters({ preserve_interword_spaces: '1' });
+    }
+    return ocrWorker;
+  }
+  /** 인식률을 높이기 위한 전처리: 확대, 흑백, 다크모드면 반전, 대비 강화 */
+  async function preprocess(file) {
+    const img = await createImageBitmap(file);
+    const scale = Math.min(2.5, Math.max(1, 1800 / img.width));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    const d = ctx.getImageData(0, 0, c.width, c.height); const px = d.data;
+    let total = 0;
+    for (let i = 0; i < px.length; i += 16) total += 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
+    const dark = total / (px.length / 16) < 110;
+    // 흑백 변환(+다크모드 반전) 후 Otsu 이진화: 연한 회색 글씨(날짜·시간)도 진하게
+    const gray = new Uint8Array(px.length / 4);
+    const hist = new Array(256).fill(0);
+    for (let i = 0, j = 0; i < px.length; i += 4, j++) {
+      let g = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
+      if (dark) g = 255 - g;
+      gray[j] = g; hist[gray[j]]++;
+    }
+    const n = gray.length; let sumAll = 0;
+    for (let k = 0; k < 256; k++) sumAll += k * hist[k];
+    let wB = 0, sumB = 0, best = 0, thr = 160;
+    for (let k = 0; k < 256; k++) {
+      wB += hist[k]; if (!wB) continue;
+      const wF = n - wB; if (!wF) break;
+      sumB += k * hist[k];
+      const mB = sumB / wB, mF = (sumAll - sumB) / wF;
+      const between = wB * wF * (mB - mF) ** 2;
+      if (between > best) { best = between; thr = k; }
+    }
+    thr = Math.min(235, thr + 20);   // 배경(흰색)만 남기고 회색 글씨는 검게
+    for (let i = 0, j = 0; i < px.length; i += 4, j++) {
+      const v = gray[j] < thr ? Math.round(gray[j] * 0.55) : 255;   // 글씨는 진하게, 경계는 부드럽게
+      px[i] = px[i + 1] = px[i + 2] = v;
+    }
+    ctx.putImageData(d, 0, 0);
+    return c;
+  }
+  let ocrBusy = false;
+  async function runOcr(files) {
+    files = [...files].filter(f => f.type.startsWith('image/'));
+    if (!files.length) return;
+    if (ocrBusy) return toast('인식 중이에요. 잠시만 기다려 주세요');
+    ocrBusy = true;
+    const texts = [];
+    try {
+      let idx = 0;
+      ocrProgress(0, '글자 인식 준비 중… (처음 한 번은 한국어 모델을 받느라 조금 걸려요)');
+      const w = await getOcrWorker(m => {
+        if (m.status === 'recognizing text') ocrProgress((idx + m.progress) / files.length, `${idx + 1}/${files.length}장 읽는 중… ${Math.round(m.progress * 100)}%`);
+        else if (idx === 0 && m.progress != null) ocrProgress(m.progress * 0.1, `준비 중: ${m.status}`);
+      });
+      for (idx = 0; idx < files.length; idx++) {
+        ocrProgress(idx / files.length, `${idx + 1}/${files.length}장 읽는 중…`);
+        const canvas = await preprocess(files[idx]);
+        const { data } = await w.recognize(canvas);
+        texts.push(data.text.trim());
+      }
+      ocrProgress(1, `${files.length}장 인식 완료 · 아래 결과를 꼭 확인하고 틀린 글자는 고쳐 주세요`);
+      const box = $('#pasteInput');
+      box.value = (box.value.trim() && $('#lineMode').checked ? box.value.trim() + '\n\n' : '') + texts.join('\n\n');
+      $('#lineMode').checked = true;
+      $('#btnParse').click();
+    } catch (err) {
+      console.error(err);
+      ocrProgress(0, '⚠️ ' + (err.message || '인식 실패'));
+    } finally { ocrBusy = false; }
+  }
+  $('#shotInput').onchange = e => { runOcr(e.target.files); e.target.value = ''; };
+  const drop = $('#shotDrop');
+  ['dragenter', 'dragover'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
+  ['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
+  drop.addEventListener('drop', e => runOcr(e.dataTransfer.files));
+  document.addEventListener('paste', e => {
+    const imgs = [...(e.clipboardData?.items || [])].filter(i => i.type.startsWith('image/')).map(i => i.getAsFile());
+    if (!imgs.length) return;
+    e.preventDefault();
+    $$('#tabs button').forEach(x => x.classList.toggle('active', x.dataset.tab === 'input'));
+    $$('.tab').forEach(t => t.classList.toggle('active', t.id === 'tab-input'));
+    runOcr(imgs);
+  });
 
   // ---------- 입력: 직접 입력 ----------
   const mf = $('#manualForm');

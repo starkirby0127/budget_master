@@ -13,6 +13,7 @@
   const HEADER_RE = /\[web발신\]|(카드|뱅크|은행|페이)[^\n]{0,20}?(승인|취소|입금|출금|결제)/i;
   const NOISE_AMOUNT_RE = /(누적|잔액|누계|잔여한도|한도|이용가능|가용)\s*[:：]?\s*-?[\d,]+\s*원?/g;
   const TIME_RE = /(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(:[0-5]\d)?(?!\d)/g;
+  const HAS_TIME_RE = /(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)/;
 
   const DATE_PATTERNS = [
     // 2026-12-15, 2026.12.15, 2026/12/15, 2026년 12월 15일
@@ -35,7 +36,7 @@
     return dt.getMonth() === m - 1 && dt.getDate() === d;
   }
 
-  function extractDate(text, today) {
+  function extractDate(text, today, fallback) {
     for (const p of DATE_PATTERNS) {
       const mt = text.match(p.re);
       if (!mt) continue;
@@ -53,6 +54,7 @@
       if (!validDate(y, m, d)) continue;
       return { date: fmt(y, m, d), span: mt[0], guessed: false };
     }
+    if (fallback) return { date: fallback, span: null, guessed: false, fromHeader: true };
     return { date: fmt(today.getFullYear(), today.getMonth() + 1, today.getDate()), span: null, guessed: true };
   }
 
@@ -79,6 +81,8 @@
       if (/카드|뱅크|은행/.test(tok)) return false;                  // 카드사/은행명
       if (/^[가-힣A-Za-z]\*+[가-힣A-Za-z]?(님)?$/.test(tok)) return false; // 홍*동 같은 마스킹 이름
       if (/^(님|원|건|잔액|누적)$/.test(tok)) return false;
+      if (!/[가-힣A-Za-z0-9]/.test(tok)) return false;               // 기호만 (OCR 잡음)
+      if (/^[^가-힣]{1,2}$/.test(tok) && !/^[A-Z0-9]{2}$/.test(tok)) return false; // "=0", "e" 같은 잡음
       return true;
     });
     return tokens.join(' ').replace(/^[-:·\s]+|[-:·\s]+$/g, '').trim();
@@ -93,7 +97,7 @@
     const isIncome = /(입금|급여|월급|상여|환급)/.test(text) && !/(출금|승인|결제)/.test(text);
 
     text = text.replace(NOISE_AMOUNT_RE, ' ');
-    const dt = extractDate(text, today);
+    const dt = extractDate(text, today, opts.defaultDate);
     if (dt.span) text = text.replace(dt.span, ' ');
     text = text.replace(TIME_RE, ' ');
 
@@ -163,7 +167,88 @@
     return { items: results, failed };
   }
 
-  const api = { parseText, parseRecord, splitRecords, extractDate, extractAmount, extractMerchant };
+  // ---------------------------------------------------------------
+  // 스크린샷(OCR) / 앱 목록 형식
+  //   12월 24일 (수)            ← 날짜 소제목: 아래 항목들에 적용
+  //   스타벅스 강남점  -5,500원  ← 가맹점 + 금액
+  //   14:20 | 체크카드          ← 시간/부가정보: 무시
+  // ---------------------------------------------------------------
+
+  /** OCR이 자주 틀리는 부분 보정 */
+  function cleanOcr(text) {
+    let t = String(text || '').replace(/\r/g, '');
+    t = t.replace(/[|│¦•·]/g, ' ').replace(/[₩￦]\s*/g, '');
+    // 숫자 사이의 O/o/l/I → 0/1
+    t = t.replace(/(?<=\d)[Oo](?=[\d,원])/g, '0').replace(/(?<=\d)[lI|](?=[\d,원])/g, '1');
+    // "5.500" "5 , 500" → "5,500" (세 자리 묶음만)
+    for (let i = 0; i < 3; i++) t = t.replace(/(\d)\s*[.,]\s*(\d{3})(?![\d])/g, '$1,$2');
+    // 금액 뒤 "원" 오인식: 왼/윈/&/% 또는 "3,000,0008"처럼 숫자 하나가 더 붙은 경우
+    t = t.replace(/(\d{1,3}(?:,\d{3})+|\d{3,})\s*(왼|윈|훤|웜|읜|&|%|월(?!\s*\d))/g, '$1원');
+    t = t.replace(/(\d{1,3}(?:,\d{3})+)\d(?![\d,])/g, '$1원');
+    // 영문 T가 모음 ㅜ로 읽히는 경우 (카카오T 등)
+    t = t.replace(/(?<=[가-힣])[ㅜㅣ](?![가-힣])/g, 'T');
+    // 줄 맨 앞 아이콘이 잡글자로 읽힌 것 제거: 짧은 토큰 + 넓은 공백
+    t = t.replace(/^[ \t]*(?![가-힣]{2}[ \t])\S{1,2}[ \t]{2,}(?=\S)/gm, '');
+    t = t.replace(/^[ \t]*[^\s가-힣A-Za-z0-9+\-]{1,3}[ \t]+/gm, '');
+    // "술 스타벅스 강남점 -5,500원": 맨 앞 한 글자 토큰(아이콘 잡음) 제거. 금액이 있는 줄에서만
+    t = t.replace(/^[ \t]*[^\s\d+\-][ \t]+(?=[가-힣A-Za-z]{2,}.*\d[\d,]*\s*원)/gm, '');
+    // 한국어 OCR이 글자마다 띄어 쓰는 문제: 한 글자짜리 한글 토큰이 많은 줄은 한글 사이 공백 제거
+    t = t.split('\n').map(line => {
+      const toks = line.trim().split(/\s+/);
+      const single = toks.filter(x => /^[가-힣]$/.test(x)).length;
+      return single >= 3 && single / toks.length > 0.4 ? line.replace(/(?<=[가-힣])\s+(?=[가-힣])/g, '') : line;
+    }).join('\n');
+    return t;
+  }
+
+  function relativeDate(line, today) {
+    const m = line.trim().match(/^(오늘|어제|그제|그저께)(?![가-힣])/);
+    if (!m) return null;
+    const back = { 오늘: 0, 어제: 1, 그제: 2, 그저께: 2 }[m[1]];
+    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - back);
+    return fmt(d.getFullYear(), d.getMonth() + 1, d.getDate());
+  }
+
+  /** 한 줄 = 한 거래, 금액 없는 날짜 줄은 소제목으로 보고 아래 항목에 적용 */
+  function parseLines(text, opts = {}) {
+    const today = opts.today || new Date();
+    const lines = cleanOcr(text).split('\n').map(l => l.trim()).filter(Boolean);
+    // 토스처럼 거래 금액에 +/- 부호가 붙는 화면이면, 부호 없는 금액(잔액 표시)은 건너뜀
+    const amountLines = lines.map(l => extractAmount(l.replace(NOISE_AMOUNT_RE, ' ').replace(TIME_RE, ' '))).filter(Boolean);
+    const signed = amountLines.length >= 2 && amountLines.filter(a => a.sign).length >= amountLines.length * 0.4;
+    const items = [];
+    let curDate = null;
+    let pending = '';   // 금액만 있는 줄 위에 따로 적힌 가맹점명
+    for (const line of lines) {
+      if (/^\s*(날짜|일자|거래일|date)[\s,\t]/i.test(line)) continue;
+      const t = line.replace(NOISE_AMOUNT_RE, ' ');
+      const rel = relativeDate(t, today);
+      const dt = extractDate(t, today);
+      const rest = (dt.span ? t.replace(dt.span, ' ') : t).replace(TIME_RE, ' ');
+      const am = extractAmount(rest);
+      if (!am || !am.amount) {
+        if (rel || !dt.guessed) { curDate = rel || dt.date; pending = ''; }
+        else if (!HAS_TIME_RE.test(line) && /[가-힣A-Za-z]{2,}/.test(line)) pending = line;
+        continue;
+      }
+      const r = parseRecord(rel ? t.replace(/^(오늘|어제|그제|그저께)/, ' ') : line, { ...opts, today, defaultDate: rel || curDate });
+      if (!r) continue;
+      if (signed && !am.sign) continue;
+      // "14:20  1,234,000원" 처럼 시간 + 금액만 있는 줄은 잔액 표시로 보고 건너뜀
+      if (r.merchant === '(미상)' && !pending && HAS_TIME_RE.test(line)) continue;
+      if (r.merchant === '(미상)' && pending) {
+        r.merchant = extractMerchant(pending) || pending;
+        r.transfer = cats.isTransfer(pending + ' ' + r.raw, r.merchant);
+        r.category = r.transfer ? 'transfer' : r.type === 'income' ? 'income' : cats.guessCategory(r.merchant, opts.learned);
+        r.raw = pending + '\n' + r.raw;
+      }
+      pending = '';
+      items.push(r);
+    }
+    return { items, failed: [] };
+  }
+
+  const api = { parseLines, cleanOcr, parseText, parseRecord, splitRecords, extractDate, extractAmount, extractMerchant };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.BM = Object.assign(root.BM || {}, api);
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -26,8 +26,16 @@
     <section id="tab-input" class="tab active">
       <div class="card">
         <h2>소비 내역 붙여넣기</h2>
-        <p class="hint">카드 승인 문자, 은행 알림, 카드사 엑셀/CSV 복사, 또는 <code>12/15 스타벅스 5,500원</code> 같은 메모를 그대로 붙여넣으세요. 여러 건을 한 번에 넣어도 됩니다.</p>
+        <p class="hint">카드 승인 문자, 은행 알림, 카드사 엑셀/CSV 복사, 또는 <code>12/15 스타벅스 5,500원</code> 같은 메모를 그대로 붙여넣으세요. 여러 건을 한 번에 넣어도 됩니다. 앱 화면은 아래에서 <b>스크린샷</b>으로 올려도 돼요.</p>
         <textarea id="pasteInput" rows="9" placeholder="[Web발신]&#10;신한카드(1234)승인 홍*동 12,500원(일시불)12/15 13:20 스타벅스강남점 누적1,234,567원&#10;&#10;12/16 점심 김밥천국 8000원&#10;2026.12.16,카카오T,12300"></textarea>
+        <div class="shot-drop" id="shotDrop">
+          <label class="button primary-outline">📷 스크린샷 올리기
+            <input type="file" id="shotInput" accept="image/*" multiple hidden />
+          </label>
+          <span class="hint">토스·카카오페이·카드사 앱의 내역 화면을 캡처해서 올리거나, 여기로 끌어놓거나, Ctrl+V로 붙여넣으세요. 여러 장도 됩니다. 이미지는 기기 밖으로 전송되지 않아요.</span>
+          <div id="ocrStatus" class="ocr-status" hidden><div class="bar"><span id="ocrBar"></span></div><small id="ocrText"></small></div>
+        </div>
+        <label class="inline check"><input type="checkbox" id="lineMode" /> 앱 목록 형식으로 분석 (한 줄 = 한 건, 위쪽 날짜를 아래 항목에 적용) — 스크린샷은 자동으로 켜져요</label>
         <div class="row">
           <button class="primary" id="btnParse">분석하기</button>
           <button id="btnSample">예시 넣기</button>

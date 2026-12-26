@@ -69,6 +69,16 @@
         if (padded.includes(kw.toLowerCase())) return cat;
       }
     }
+    // 스크린샷 인식에서 한 글자가 틀린 경우 (배탈의민족 → 배달의민족): 4글자 이상 키워드만 1글자 차이 허용
+    for (const cat of Object.keys(KEYWORDS)) {
+      for (const kw of KEYWORDS[cat]) {
+        const k = kw.toLowerCase();
+        if (k.length < 4 || k.trim() !== k) continue;
+        for (let i = 0; i + k.length <= m.length; i++) {
+          if (oneOff(m.slice(i, i + k.length), k)) return cat;
+        }
+      }
+    }
     return 'etc';
   }
 
@@ -88,6 +98,13 @@
     if (PAY_RE.test(text) && MOVE_RE.test(text)) return true;
     if (TRANSFER_MERCHANT_RE.test(normalize(merchant))) return true;
     return false;
+  }
+
+  /** 같은 길이 문자열이 정확히 한 글자만 다른지 */
+  function oneOff(a, b) {
+    let d = 0;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i] && ++d > 1) return false;
+    return d === 1;
   }
 
   function getCategory(id) {

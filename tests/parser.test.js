@@ -91,3 +91,51 @@ test('학습된 규칙이 키워드보다 우선', () => {
   assert.equal(guessCategory('스타벅스'), 'cafe');
   assert.equal(guessCategory('알 수 없는 가게'), 'etc');
 });
+
+const { parseLines, cleanOcr } = require('../js/parser.js');
+const lines = t => parseLines(t, { today }).items;
+
+test('스크린샷: 날짜 소제목을 아래 항목에 적용, 시간/잔액 줄 무시', () => {
+  const items = lines(`12월 24일 수요일
+스타벅스 강남점 -5,500원
+14:20 | 체크카드
+배달의민족 -23,000원
+19:02  1,234,500원
+12월 23일 화요일
+카카오T -12,300원
+08:10
+급여 +3,000,000원`);
+  assert.deepEqual(items.map(i => [i.date, i.merchant, i.amount, i.type, i.category]), [
+    ['2026-12-24', '스타벅스 강남점', 5500, 'expense', 'cafe'],
+    ['2026-12-24', '배달의민족', 23000, 'expense', 'food'],
+    ['2026-12-23', '카카오T', 12300, 'expense', 'transport'],
+    ['2026-12-23', '급여', 3000000, 'income', 'income'],
+  ]);
+});
+
+test('스크린샷: 오늘/어제, 가맹점과 금액이 다른 줄', () => {
+  const items = lines(`오늘
+이마트 성수점
+-54,200원
+어제
+CGV 용산 -15,000원`);
+  assert.deepEqual(items.map(i => [i.date, i.merchant, i.amount]), [
+    ['2026-12-18', '이마트 성수점', 54200],
+    ['2026-12-17', 'CGV 용산', 15000],
+  ]);
+});
+
+test('OCR 오인식 보정', () => {
+  assert.equal(cleanOcr('스 타 벅 스 -5.5O0왼'), '스타벅스 -5,500원');
+  assert.equal(cleanOcr('쿠팡 12 , 900원'), '쿠팡 12,900원');
+  assert.equal(cleanOcr('12월 24일'), '12월 24일');
+});
+
+test('스크린샷: 한 글자 오인식에도 카테고리 추정, 아이콘 잡음 제거', () => {
+  assert.equal(guessCategory('배탈의민족'), 'food');
+  assert.equal(guessCategory('스타벅쓰'), 'cafe');
+  const items = lines(`12월 24일
+술 스타벅스 강남점 -5,500원
+카카오ㅣ -12,300원`);
+  assert.deepEqual(items.map(i => [i.merchant, i.category]), [['스타벅스 강남점', 'cafe'], ['카카오T', 'transport']]);
+});
